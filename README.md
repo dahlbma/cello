@@ -3,6 +3,15 @@
 ## Requirements
 The frontend builds on `Python`, with required package versions listed in `requirements.txt`. Install the required versions with your favourite package manager.
 
+## Printing plate labels
+Print one Cello plate label for each non-empty line in a text file with:
+
+    python3 tools/printPlateLabels.py tools/plates.txt
+
+The script uses the same CUPS server and printer as the backend. Run it with
+`--dry-run` to validate the input without printing, or use `--help` to configure
+the printer and server.
+
 ## Frontend
 ### PyInstaller How-To
 Currently builds on `Python`, with required package versions listed in `requirements.txt`.
