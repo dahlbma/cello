@@ -1385,6 +1385,7 @@ class SetPlateType(tornado.web.RequestHandler):
         set type_id = '{iPlateType}'
         where plate_id = '{sPlate}'
         '''
+        cur.execute(sSql)
         self.finish()
 
 

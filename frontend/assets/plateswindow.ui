@@ -1240,16 +1240,6 @@ Plates</string>
              </spacer>
             </item>
             <item>
-             <widget class="QComboBox" name="load_echo_plate_size_cb">
-              <property name="sizePolicy">
-               <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
-                <horstretch>0</horstretch>
-                <verstretch>0</verstretch>
-               </sizepolicy>
-              </property>
-             </widget>
-            </item>
-            <item>
              <widget class="QPushButton" name="load_echo_upload_file_btn">
               <property name="sizePolicy">
                <sizepolicy hsizetype="Fixed" vsizetype="Fixed">
@@ -1338,6 +1328,11 @@ Plates</string>
               <column>
                <property name="text">
                 <string>Volume (nL)</string>
+               </property>
+              </column>
+              <column>
+               <property name="text">
+                <string>Plate Size</string>
                </property>
               </column>
              </widget>

@@ -9,6 +9,7 @@ import pandas as pd
 
 from cellolib import *
 from echo_calculator import EchoSpotCalculator
+from echo_import import group_echo_rows_by_plate, read_echo_details
 
 class PlatesScreen(QMainWindow):
     from cellolib import gotoSearch, gotoVials, gotoBoxes, gotoMicrotubes
@@ -95,9 +96,6 @@ class PlatesScreen(QMainWindow):
         self.echo_upload_populated = False
         self.echo_data_issue = False
         self.load_echo_upload_file_btn.setEnabled(False)
-        
-        self.load_echo_plate_size_cb.addItems(types)
-        self.load_echo_plate_size_cb.currentTextChanged.connect(self.enable_echo_upload)
 
         self.choose_echo_file_btn.clicked.connect(self.import_echo_files)
         self.load_echo_upload_file_btn.clicked.connect(self.upload_echo_plate_table)
@@ -1008,141 +1006,72 @@ class PlatesScreen(QMainWindow):
     def _read_echo_details(self, file_path):
         """
         Read Echo CSV file and extract data from [DETAILS] section.
-        Maps Echo columns to import format.
-        
-        Column mapping:
-            Destination Plate Barcode -> Plate Id
-            Destination Well -> Well
-            Sample ID -> Compound Id
-            Sample Name -> Batch
-            Fluid Type -> Form
-            Sample Comment -> Conc mM
-            Actual Volume -> Volume nL
-        
-        Returns:
-            List of lists containing [Plate Id, Well, Compound Id, Batch, Form, Conc mM, Volume nL]
+        Plate sizes are inferred from Destination Plate Type.
         """
-        import_data = []
-        in_details_section = False
-        headers = None
-        
-        with open(file_path, 'r', encoding='utf-8') as f:
-            for line in f:
-                line = line.strip()
-                
-                # Look for [DETAILS] section
-                if '[DETAILS]' in line:
-                    in_details_section = True
-                    continue
-                
-                # If we're in the details section, process the data
-                if in_details_section:
-                    if not line or line.startswith('['):
-                        # End of details section or new section starting
-                        break
-                    
-                    # First non-empty line after [DETAILS] is the header
-                    if headers is None:
-                        headers = [h.strip() for h in line.split(',')]
-                        continue
-                    
-                    # Parse data rows
-                    try:
-                        reader = csv.DictReader([line], fieldnames=headers)
-                        row = next(reader)
-                        
-                        # Map and extract the required columns
-                        well = row.get('Destination Well', '').strip()
-                        plate_id = row.get('Destination Plate Barcode', '').strip()
-                        compound_id = row.get('Sample ID', '').strip()
-                        batch = row.get('Sample Name', '').strip()
-                        form = row.get('Fluid Type', '').strip()
-                        conc = row.get('Sample Comment', '').strip()
-                        volume = row.get('Actual Volume', '').strip()
-                        
-                        # Normalize well (A1 -> A01)
-                        well = self._normalize_well(well)
-                        
-                        # Only add rows with essential data
-                        if plate_id and well:
-                            import_data.append([plate_id, well, compound_id, batch, form, conc, volume])
-                    except:
-                        # Skip malformed rows
-                        continue
-        
-        return import_data
-
-    def _normalize_well(self, well):
-        """
-        Normalize well name to zero-filled format (A1 -> A01, B2 -> B02).
-        
-        Args:
-            well: Well name string (e.g., 'A1', 'A01', 'P24')
-            
-        Returns:
-            Zero-filled well name (e.g., 'A01', 'A01', 'P24')
-        """
-        if not well:
-            return well
-        
-        # Extract row letter(s) and column number
-        match = re.match(r'^([A-Za-z]+)(\d+)$', well)
-        if match:
-            row = match.group(1).upper()
-            col = int(match.group(2))
-            return f"{row}{col:02d}"
-        
-        return well
+        return read_echo_details(file_path)
 
     def populate_echo_table(self, data, error=False):
         """Populate the echo plates table with data"""
+        column_count = self.load_echo_plates_table.columnCount()
         if len(data) == 0:
             self.echo_upload_populated = False
-        else:
             self.echo_data_issue = error
             self.load_echo_plates_table.setRowCount(0)
-            self.load_echo_plates_table.setRowCount(len(data))
-            
-            try:
-                iBackfillCount = 0
-                iMaxRow = len(data)
-                for n in range(len(data)):
-                    bBackfill = False
-                    if len(data[n]) > 2 and data[n][2].upper() == 'BACKFILL':
-                        iBackfillCount += 1
-                        bBackfill = True
-                        data[n][2] = data[n][3] = 'BACKFILL'
-                    
-                    for m in range(len(data[n])):
-                        if (data[n][m] is None) or (len(data[n][m]) == 0):
-                            self.echo_data_issue = True
-                        newItem = QTableWidgetItem(f"{data[n][m]}")
-                        newItem.setFlags(newItem.flags() ^ QtCore.Qt.ItemIsEditable)
-                        if error is True:
-                            newItem.setBackground(QColor(250, 103, 92))
-                        if bBackfill:
-                            self.load_echo_plates_table.setItem(iMaxRow-iBackfillCount, m, newItem)
-                        else:
-                            self.load_echo_plates_table.setItem(n-iBackfillCount, m, newItem)
-                    
-                    if len(data[n]) < 7:
+            return
+
+        self.echo_data_issue = error
+        self.load_echo_plates_table.setRowCount(0)
+        self.load_echo_plates_table.setRowCount(len(data))
+
+        invalid_plate_data = False
+        try:
+            group_echo_rows_by_plate(data)
+        except ValueError as e:
+            invalid_plate_data = True
+            self.echo_data_issue = True
+            logging.getLogger(self.mod_name).warning(
+                f'Invalid Echo plate data: {e}'
+            )
+
+        try:
+            iBackfillCount = 0
+            iMaxRow = len(data)
+            for n in range(len(data)):
+                bBackfill = False
+                if len(data[n]) > 2 and data[n][2].upper() == 'BACKFILL':
+                    iBackfillCount += 1
+                    bBackfill = True
+                    data[n][2] = data[n][3] = 'BACKFILL'
+
+                for m in range(len(data[n])):
+                    if (data[n][m] is None) or (len(data[n][m]) == 0):
                         self.echo_data_issue = True
-                        for k in range(len(data[n]), 7):
-                            # empty cells
-                            newItem = QTableWidgetItem("")
-                            newItem.setFlags(newItem.flags() ^ QtCore.Qt.ItemIsEditable)
-                            newItem.setBackground(QColor(250, 103, 92))
-                            self.load_echo_plates_table.setItem(n, k, newItem)
-            except Exception as e:
-                logging.getLogger(self.mod_name).error("Echo table population failed")
-                logging.getLogger(self.mod_name).error(str(e))
-            self.echo_upload_populated = True
+                    newItem = QTableWidgetItem(f"{data[n][m]}")
+                    newItem.setFlags(newItem.flags() ^ QtCore.Qt.ItemIsEditable)
+                    if error is True or invalid_plate_data:
+                        newItem.setBackground(QColor(250, 103, 92))
+                    if bBackfill:
+                        self.load_echo_plates_table.setItem(iMaxRow-iBackfillCount, m, newItem)
+                    else:
+                        self.load_echo_plates_table.setItem(n-iBackfillCount, m, newItem)
+
+                if len(data[n]) < column_count:
+                    self.echo_data_issue = True
+                    for k in range(len(data[n]), column_count):
+                        newItem = QTableWidgetItem("")
+                        newItem.setFlags(newItem.flags() ^ QtCore.Qt.ItemIsEditable)
+                        newItem.setBackground(QColor(250, 103, 92))
+                        self.load_echo_plates_table.setItem(n, k, newItem)
+        except Exception as e:
+            self.echo_data_issue = True
+            logging.getLogger(self.mod_name).error("Echo table population failed")
+            logging.getLogger(self.mod_name).error(str(e))
+        self.echo_upload_populated = True
 
     def enable_echo_upload(self):
         """Enable the echo upload button if conditions are met"""
         if hasattr(self, 'echo_upload_populated') and \
            self.echo_upload_populated is True and \
-           self.load_echo_plate_size_cb.currentText() != ' ' and \
            hasattr(self, 'echo_data_issue') and \
            self.echo_data_issue is False:
             self.load_echo_upload_file_btn.setEnabled(True)
@@ -1151,79 +1080,82 @@ class PlatesScreen(QMainWindow):
 
     def upload_echo_plate_table(self):
         """Upload echo plate data to the database"""
+        table_data = []
+        column_count = self.load_echo_plates_table.columnCount()
+        for row in range(self.load_echo_plates_table.rowCount()):
+            row_data = []
+            for column in range(column_count):
+                item = self.load_echo_plates_table.item(row, column)
+                row_data.append(item.text() if item is not None else '')
+            table_data.append(row_data)
+
+        try:
+            plate_groups = group_echo_rows_by_plate(table_data)
+        except ValueError as e:
+            logging.getLogger(self.mod_name).error(
+                f'Cannot upload invalid Echo plate data: {e}'
+            )
+            self.echo_data_issue = True
+            self.enable_echo_upload()
+            return
+
         repopulate_data = []
-        # set up progress bar
-        iTickCount = 0
-        iTicks = int(self.load_echo_plates_table.rowCount() / 100)
-        progress = 0
-        self.load_echo_pbar.setValue(progress)
+        processed_rows = 0
+        total_rows = len(table_data)
+        iRowsBatch = 6
+        self.load_echo_pbar.setValue(0)
         self.load_echo_pbar.show()
         QApplication.setOverrideCursor(Qt.WaitCursor)
-        currentPlate = None
-        plateType = self.load_echo_plate_size_cb.currentText()
-        flush = False
-        accumulated_rows = []
-        iAccumulator_count = 0
-        iRowsBatch = 6
-        
-        for row in range(self.load_echo_plates_table.rowCount()):
-            QApplication.processEvents()
-            iTickCount += 1
-
-            plate_id = self.load_echo_plates_table.item(row, 0).text()
-            if plate_id != currentPlate and iAccumulator_count > 0:
-                res, ok = dbInterface.setPlateType(self.token, plate_id, plateType)
-                currentPlate = plate_id
+        try:
+            for plate_id, plate_type, plate_rows in plate_groups:
+                QApplication.processEvents()
+                response, ok = dbInterface.setPlateType(
+                    self.token, plate_id, plate_type
+                )
                 if ok is False:
-                    logging.getLogger(self.mod_name).error(f"set plate type [{plate_id}:{plateType}] failed with response: [{res.content.decode()}:{res.status_code}]\nIgnoring plate [{plate_id}]")
-                    flush = True
-                else:
-                    flush = False
-                    retVal, status = dbInterface.uploadAccumulatedRows(self.token, accumulated_rows)
-                    iAccumulator_count = 0
-                    accumulated_rows = []
-                    
+                    response_text = (
+                        response.content.decode()
+                        if hasattr(response, 'content')
+                        else str(response)
+                    )
+                    logging.getLogger(self.mod_name).error(
+                        f'set plate type [{plate_id}:{plate_type}] failed '
+                        f'with response: [{response_text}]. Ignoring plate.'
+                    )
+                    repopulate_data.extend(
+                        list(row) + [plate_type] for row in plate_rows
+                    )
+                    processed_rows += len(plate_rows)
+                    self.load_echo_pbar.setValue(
+                        int((processed_rows / total_rows) * 100)
+                    )
+                    continue
+
+                for start in range(0, len(plate_rows), iRowsBatch):
+                    batch_rows = plate_rows[start:start + iRowsBatch]
+                    retVal, status = dbInterface.uploadAccumulatedRows(
+                        self.token, batch_rows
+                    )
                     if status is False:
-                        for ro in retVal:
-                            repopulate_data.append(ro)
+                        for failed_row in retVal:
+                            repopulate_data.append(
+                                list(failed_row) + [plate_type]
+                            )
+                        logging.getLogger(self.mod_name).info(
+                            f'Failed uploading Echo rows for plate {plate_id}: '
+                            f'{retVal}'
+                        )
 
-            well = self.load_echo_plates_table.item(row, 1).text()
-            compound_id = self.load_echo_plates_table.item(row, 2).text()
-            batch = self.load_echo_plates_table.item(row, 3).text()
-            form = self.load_echo_plates_table.item(row, 4).text()
-            conc = self.load_echo_plates_table.item(row, 5).text()
-            volume = self.load_echo_plates_table.item(row, 6).text()
-
-            data = [plate_id, well, compound_id, batch, form, conc, volume]
-            accumulated_rows.append(data)
-            iAccumulator_count += 1
-            status = False
-            
-            if flush is False and iAccumulator_count == iRowsBatch:
-                retVal, status = dbInterface.uploadAccumulatedRows(self.token, accumulated_rows)
-                
-                iAccumulator_count = 0
-                accumulated_rows = []
-                if status is False:
-                    for ro in retVal:
-                        repopulate_data.append(ro)
-                    logging.getLogger(self.mod_name).info(f"Failed with uploadWellInformation Plate: {plate_id} Well: {well} Error: {retVal}")
-            
-            if iTickCount >= iTicks:
-                progress += 1
-                iTickCount = 0
-                self.load_echo_pbar.setValue(progress)
-
-        if iAccumulator_count != 0:
-            retVal, status = dbInterface.uploadAccumulatedRows(self.token, accumulated_rows)
-            if status is False:
-                for ro in retVal:
-                    repopulate_data.append(ro)
+                    processed_rows += len(batch_rows)
+                    self.load_echo_pbar.setValue(
+                        int((processed_rows / total_rows) * 100)
+                    )
+                    QApplication.processEvents()
+        finally:
+            QApplication.restoreOverrideCursor()
 
         self.load_echo_pbar.setValue(100)
-
-        QApplication.restoreOverrideCursor()
-        self.populate_echo_table(repopulate_data, error=True)
+        self.populate_echo_table(repopulate_data, error=bool(repopulate_data))
         self.enable_echo_upload()
 
     def export_echo_upload_data(self):
